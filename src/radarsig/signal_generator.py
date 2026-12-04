@@ -62,16 +62,21 @@ def _gaussian_doppler_samples(
 ) -> np.ndarray:
     """Complex Gaussian-spectrum time-series of `n_samples` samples.
 
-    The series is generated in the frequency domain and is therefore periodic with period
-    `n_samples`; deciding how much of it is kept is left to the caller (see
-    generate_gaussian_doppler_signal).
+    The underlying continuous spectrum is a Gaussian of standard deviation `width` (Hz),
+    folded into the Nyquist band to model spectral aliasing. The series is generated in the
+    frequency domain and is therefore periodic with period `n_samples`; deciding how much of
+    it is kept is left to the caller (see generate_gaussian_doppler_signal).
     """
     dt = 1.0 / prf
     t = np.arange(n_samples) * dt
     freqs = fftfreq(n_samples, d=dt)
 
-    # Desired Gaussian PSD centered at 0 Hz
-    psd = np.exp(-(freqs**2) / (2 * width**2))
+    # Desired Gaussian PSD centered at 0 Hz, folded into the Nyquist band
+    # [-prf/2, prf/2] to model spectral aliasing of the sampled process.
+    # Copies centered beyond ~5 sigma from the band edge are negligible.
+    n_folds = int(np.ceil(0.5 + 5.0 * width / prf))
+    shifts = np.arange(-n_folds, n_folds + 1) * prf
+    psd = np.exp(-(np.add.outer(freqs, shifts) ** 2) / (2 * width**2)).sum(axis=1)
     s0_power = np.sum(psd)
 
     if snr_db is not None:
@@ -108,8 +113,10 @@ def generate_gaussian_doppler_signal(
     autocorr_threshold: float | None = None,
 ) -> np.ndarray:
     """
-    Generate a complex time-series (pulse returns) whose power spectral density
-    is a Gaussian centered at Doppler frequency mean, with specified width.
+    Generate a complex time-series (pulse returns) whose underlying continuous power
+    spectral density is a Gaussian centered at Doppler frequency `mean`, with specified
+    `width`. The spectrum is folded into the Nyquist band to model spectral aliasing of
+    the sampled process.
 
     Parameters:
     - n_pulses: Number of pulse samples

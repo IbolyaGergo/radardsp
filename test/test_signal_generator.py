@@ -149,3 +149,37 @@ def test_sim_length_is_at_least_one_extra_lag(width_v):
     lag = _first_lag_below_threshold(PRF, width_f, _autocorr_threshold(N_PULSES, PRF, width_f))
 
     assert _sim_length(N_PULSES, PRF, width_f) >= N_PULSES + lag
+
+
+# _lag1_corr_coeff() {{{1
+def _lag1_corr_coeff(iq: np.ndarray) -> complex:
+    """Normalized lag-1 autocorrelation coefficient of `iq` (complex)."""
+    r1 = np.mean(iq[1:] * np.conj(iq[:-1]))
+    power = np.mean(np.abs(iq) ** 2)
+    return r1 / power
+
+
+# test_generate_gaussian_doppler_signal_folds_wide_spectrum() {{{1
+def test_generate_gaussian_doppler_signal_folds_wide_spectrum():
+    """A wide spectrum is folded, not truncated, by the generator.
+
+    At sigma_f = PRF/2 (the Nyquist frequency) the exact lag-1 correlation of the
+    sampled Gaussian process is rho(1) = exp(-2 pi^2 (sigma_f/PRF)^2) ~ 0.007, regardless
+    of how heavily the spectrum is aliased. A truncated (non-folded) spectrum would give
+    ~0.1 here, so this tolerance rejects the pre-folding behaviour.
+    """
+    prf = 1000.0
+    width = prf / 2.0  # sigma_f == Nyquist -> heavy spectral aliasing
+    n_pulses = 50_000
+    seed = 0
+
+    iq = generate_gaussian_doppler_signal(
+        n_pulses=n_pulses, prf=prf, mean=0.0, width=width, seed=seed
+    )
+
+    rho_hat = _lag1_corr_coeff(iq)
+    rho_expected = np.exp(-2 * np.pi**2 * (width / prf) ** 2)
+
+    # Zero-mean symmetric spectrum -> rho(1) is real and positive.
+    np.testing.assert_allclose(rho_hat.real, rho_expected, atol=0.02)
+    np.testing.assert_allclose(rho_hat.imag, 0.0, atol=0.02)
