@@ -7,6 +7,14 @@ SD(v_hat) / (2 v_a) with the theoretical curve, for a family of signal-to-noise
 ratios. The theory is capped at the uniform-phase limit (1/sqrt(12)), where the
 phase of the sample covariance becomes uniform and the estimate carries no
 information.
+
+Physical read-out for fixed wavelength lambda and spectrum width sigma_v:
+    2 v_a = lambda * PRF / 2
+    sigma_vn = sigma_v / (2 v_a)  =>  PRF = 2 sigma_v / (lambda * sigma_vn)
+    SD(v_hat) [m/s] = (y-axis value) * (2 v_a)
+
+Theory follows Doviak and Zrnic (1993), sec. 6.4, with the measured lag-1
+correlation shrunk by noise: rho_m = rho * SNR / (1 + SNR).
 """
 
 import argparse
@@ -66,7 +74,7 @@ def run_monte_carlo(
             n_pulses=n_pulses, prf=PRF, mean=0.0, width=width, snr_db=snr_db_arg, seed=i
         )
         estimates[i] = pulse_pair_normalized_velocity(iq)
-    return float(np.std(estimates))
+    return float(np.std(estimates, ddof=1))
 
 
 def main() -> None:
@@ -81,6 +89,18 @@ def main() -> None:
         type=float,
         default=[float("inf"), 20.0, 10.0, 0.0],
         help="SNR values in dB to simulate (use inf for noise-free)",
+    )
+    parser.add_argument(
+        "--n-mc",
+        type=int,
+        default=N_MC,
+        help="Monte-Carlo realizations per width and SNR",
+    )
+    parser.add_argument(
+        "--n-pulses",
+        type=int,
+        default=N_PULSES,
+        help="Number of pulses (M)",
     )
     parser.add_argument(
         "--out",
@@ -99,17 +119,17 @@ def main() -> None:
 
         ax.plot(
             sigma_vn_fine,
-            theory_normalized_sd(sigma_vn_fine, N_PULSES, snr_db),
+            theory_normalized_sd(sigma_vn_fine, args.n_pulses, snr_db),
             color=color,
             linewidth=1.5,
             label=f"Theory {snr_label}",
         )
 
         print(
-            f"Running Monte Carlo ({N_MC} x {len(SIGMA_VN)} widths, SNR {snr_label})..."
+            f"Running Monte Carlo ({args.n_mc} x {len(SIGMA_VN)} widths, SNR {snr_label})..."
         )
         mc_sd = np.array(
-            [run_monte_carlo(svn, N_PULSES, N_MC, snr_db) for svn in SIGMA_VN]
+            [run_monte_carlo(svn, args.n_pulses, args.n_mc, snr_db) for svn in SIGMA_VN]
         )
         ax.plot(SIGMA_VN, mc_sd, "o", color=color, markersize=4)
 
