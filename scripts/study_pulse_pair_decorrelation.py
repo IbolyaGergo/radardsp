@@ -88,7 +88,7 @@ def main() -> None:
         dest="snr_db",
         nargs="+",
         type=float,
-        default=[float("inf"), 20.0, 10.0, 0.0],
+        default=[float("inf"), 5, 0.0, -5.0],
         help="SNR values in dB to simulate (use inf for noise-free)",
     )
     parser.add_argument(
