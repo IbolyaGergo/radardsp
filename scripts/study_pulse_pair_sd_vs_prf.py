@@ -97,6 +97,18 @@ def main() -> None:
         help="SNR values in dB to simulate (use inf for noise-free)",
     )
     parser.add_argument(
+        "--n-pulses",
+        type=int,
+        default=N_PULSES,
+        help="Number of pulses (M)",
+    )
+    parser.add_argument(
+        "--n-mc",
+        type=int,
+        default=N_MC,
+        help="Monte-Carlo realizations per PRF and SNR",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=None,
@@ -105,8 +117,13 @@ def main() -> None:
     args = parser.parse_args()
 
     fig, ax = plt.subplots(figsize=(8, 5))
-    ax.axhline(SIGMA_REQ, color="tab:red", linestyle="--", linewidth=1.0,
-               label=r"$\sigma_\mathrm{req} = 1$ m/s")
+    ax.axhline(
+        SIGMA_REQ,
+        color="tab:red",
+        linestyle="--",
+        linewidth=1.0,
+        label=r"$\sigma_\mathrm{req} = 1$ m/s",
+    )
 
     colors = plt.cm.viridis(np.linspace(0.1, 0.9, len(args.snr_db)))
     prf_fine = np.logspace(np.log10(PRF_LIST[0]), np.log10(PRF_LIST[-1]), 400)
@@ -117,18 +134,16 @@ def main() -> None:
 
         ax.plot(
             prf_fine,
-            theory_sd_mps(prf_fine, args.sigma_v, WAVELENGTH, N_PULSES, snr_db),
+            theory_sd_mps(prf_fine, args.sigma_v, WAVELENGTH, args.n_pulses, snr_db),
             color=color,
             linewidth=1.5,
             label=f"Theory {snr_label}",
         )
 
-        print(
-            f"Running Monte Carlo ({N_MC} x {len(PRF_LIST)} PRFs, SNR {snr_label})..."
-        )
+        print(f"Running Monte Carlo ({args.n_mc} x {len(PRF_LIST)} PRFs, SNR {snr_label})...")
         mc_sd = np.array(
             [
-                run_monte_carlo(prf, args.sigma_v, WAVELENGTH, N_PULSES, N_MC, snr_db)
+                run_monte_carlo(prf, args.sigma_v, WAVELENGTH, args.n_pulses, args.n_mc, snr_db)
                 for prf in PRF_LIST
             ]
         )
@@ -144,15 +159,14 @@ def main() -> None:
 
     # D&Z threshold (depends on sigma_v only).
     prf_threshold = 2.0 * args.sigma_v / (WAVELENGTH * SIGMA_VN_THRESHOLD)
-    ax.axvline(prf_threshold, color="gray", linestyle=":", linewidth=1.0,
-               label=r"$\rho^2=e^{-1}$")
+    ax.axvline(prf_threshold, color="gray", linestyle=":", linewidth=1.0, label=r"$\rho^2=e^{-1}$")
 
     # Fixed-parameter box.
     ax.text(
         0.97,
         0.97,
         f"$\lambda$ = {WAVELENGTH * 100:g} cm, $\sigma_v$ = {args.sigma_v:g} m/s\n"
-        f"M = {N_PULSES} samples",
+        f"M = {args.n_pulses} samples",
         transform=ax.transAxes,
         ha="right",
         va="top",
