@@ -146,8 +146,18 @@ def main() -> None:
     ax.set_xlabel(r"$\sigma_{vn} = \sigma_v / (2\,v_a)$", fontsize=12)
     ax.set_ylabel(r"$\mathrm{SD}(\hat{v}) / (2\,v_a)$", fontsize=12)
     ax.set_title("Standard deviations of the mean velocity estimate", fontsize=12)
+    ax.text(
+        0.97,
+        0.97,
+        f"M = {args.n_pulses} samples",
+        transform=ax.transAxes,
+        ha="right",
+        va="top",
+        fontsize=12,
+        bbox=dict(boxstyle="round,pad=0.3", facecolor="white", edgecolor="gray", alpha=0.8),
+    )
     ax.grid(True, linestyle=":", alpha=0.6)
-    ax.legend()
+    ax.legend(loc="upper left")
 
     fig.tight_layout()
     if args.out is not None:
