@@ -35,6 +35,7 @@ SIGMA_VN = np.linspace(0.02, 0.8, 50)
 
 THRESHOLD_SIGMA_VN = 1.0 / (2.0 * np.pi)  # rho^2 = exp(-1)
 UNIFORM_CAP = 1.0 / np.sqrt(12.0)  # SD of a uniform draw over the full interval
+MARKERS = ["o", "s", "^", "v", "D", "P", "*", "X"]  # one per SNR, cycled
 
 
 def pulse_pair_normalized_velocity(iq: np.ndarray) -> float:
@@ -114,8 +115,9 @@ def main() -> None:
     colors = plt.cm.viridis(np.linspace(0.1, 0.9, len(args.snr_db)))
     sigma_vn_fine = np.linspace(SIGMA_VN[0], SIGMA_VN[-1], 400)
 
-    for snr_db, color in zip(args.snr_db, colors, strict=False):
+    for idx, (snr_db, color) in enumerate(zip(args.snr_db, colors, strict=False)):
         snr_label = "Noise-Free" if np.isinf(snr_db) else f"{snr_db:g} dB"
+        marker = MARKERS[idx % len(MARKERS)]
 
         ax.plot(
             sigma_vn_fine,
@@ -131,7 +133,15 @@ def main() -> None:
         mc_sd = np.array(
             [run_monte_carlo(svn, args.n_pulses, args.n_mc, snr_db) for svn in SIGMA_VN]
         )
-        ax.plot(SIGMA_VN, mc_sd, "o", color=color, markersize=4)
+        ax.plot(
+            SIGMA_VN,
+            mc_sd,
+            marker=marker,
+            linestyle="none",
+            color=color,
+            markersize=4,
+            label=f"Monte-Carlo {snr_label}",
+        )
 
     # Reference lines.
     ax.axhline(
