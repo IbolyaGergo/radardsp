@@ -26,6 +26,8 @@ PRF_LIST = np.logspace(np.log10(200.0), np.log10(8000.0), 40)  # Hz
 SIGMA_REQ = 1.0  # m/s, required velocity accuracy
 SIGMA_VN_THRESHOLD = 1.0 / (2.0 * np.pi)  # rho^2 = exp(-1)
 UNIFORM_CAP = 1.0 / np.sqrt(12.0)  # SD of a uniform draw over the full interval
+SNR_DB_LIST = [float("inf"), 5.0, 0.0, -5.0]  # dB, best to worst
+MARKERS = ["o", "s", "^", "v", "D", "P", "*", "X"]  # one per SNR, cycled
 
 
 def pulse_pair_velocity_mps(iq: np.ndarray, wavelength: float, prf: float) -> float:
@@ -35,25 +37,41 @@ def pulse_pair_velocity_mps(iq: np.ndarray, wavelength: float, prf: float) -> fl
 
 
 def theory_sd_mps(
-    prf: np.ndarray, sigma_v: float, wavelength: float, n_pulses: int
+    prf: np.ndarray,
+    sigma_v: float,
+    wavelength: float,
+    n_pulses: int,
+    snr_db: float | None = None,
 ) -> np.ndarray:
-    """Theoretical SD of the mean-velocity estimate (m/s), capped."""
+    """Theoretical SD of the mean-velocity estimate (m/s), capped.
+
+    Noise shrinks the measured lag-1 correlation to rho_m = rho * SNR/(1 + SNR).
+    """
     sigma_vn = 2.0 * sigma_v / (wavelength * prf)
     rho2 = np.exp(-4.0 * np.pi**2 * sigma_vn**2)
+    if snr_db is not None and np.isfinite(snr_db):
+        snr = 10.0 ** (snr_db / 10.0)
+        rho2 = rho2 * (snr / (1.0 + snr)) ** 2
     sd_norm = (1.0 / (2.0 * np.pi)) * np.sqrt((1.0 / rho2 - 1.0) / (2.0 * n_pulses))
     sd_norm = np.minimum(sd_norm, UNIFORM_CAP)
     return sd_norm * (wavelength * prf / 2.0)
 
 
 def run_monte_carlo(
-    prf: float, sigma_v: float, wavelength: float, n_pulses: int, n_mc: int
+    prf: float,
+    sigma_v: float,
+    wavelength: float,
+    n_pulses: int,
+    n_mc: int,
+    snr_db: float | None = None,
 ) -> float:
-    """Estimate SD of the mean-velocity estimate (m/s) for one PRF."""
+    """Estimate SD of the mean-velocity estimate (m/s) for one PRF and SNR."""
     width = 2.0 * sigma_v / wavelength  # sigma_f (Hz)
+    snr_db_arg = None if snr_db is None or np.isinf(snr_db) else snr_db
     estimates = np.empty(n_mc)
     for i in range(n_mc):
         iq = generate_gaussian_doppler_signal(
-            n_pulses=n_pulses, prf=prf, mean=0.0, width=width, snr_db=None, seed=i
+            n_pulses=n_pulses, prf=prf, mean=0.0, width=width, snr_db=snr_db_arg, seed=i
         )
         estimates[i] = pulse_pair_velocity_mps(iq, wavelength, prf)
     return float(np.std(estimates, ddof=1))
@@ -64,6 +82,21 @@ def main() -> None:
         description="Study pulse-pair velocity SD (m/s) vs PRF for fixed width and wavelength."
     )
     parser.add_argument(
+        "--sigma-v",
+        type=float,
+        default=SIGMA_V,
+        help="Spectrum width in m/s",
+    )
+    parser.add_argument(
+        "--snr-db",
+        "--snr",
+        dest="snr_db",
+        nargs="+",
+        type=float,
+        default=SNR_DB_LIST,
+        help="SNR values in dB to simulate (use inf for noise-free)",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=None,
@@ -72,28 +105,45 @@ def main() -> None:
     args = parser.parse_args()
 
     fig, ax = plt.subplots(figsize=(8, 5))
-
-    # Theory (finer grid).
-    prf_fine = np.logspace(np.log10(PRF_LIST[0]), np.log10(PRF_LIST[-1]), 400)
-    ax.plot(
-        prf_fine,
-        theory_sd_mps(prf_fine, SIGMA_V, WAVELENGTH, N_PULSES),
-        color="black",
-        linewidth=1.5,
-        label="Theory (capped)",
-    )
-
-    # Monte-Carlo.
-    print(f"Running Monte Carlo ({N_MC} x {len(PRF_LIST)} PRFs)...")
-    mc_sd = np.array(
-        [run_monte_carlo(prf, SIGMA_V, WAVELENGTH, N_PULSES, N_MC) for prf in PRF_LIST]
-    )
-    ax.plot(PRF_LIST, mc_sd, "o", color="tab:blue", markersize=4, label="Monte-Carlo")
-
-    # References.
     ax.axhline(SIGMA_REQ, color="tab:red", linestyle="--", linewidth=1.0,
                label=r"$\sigma_\mathrm{req} = 1$ m/s")
-    prf_threshold = 4.0 * np.pi * SIGMA_V / WAVELENGTH  # PRF where rho^2 = exp(-1)
+
+    colors = plt.cm.viridis(np.linspace(0.1, 0.9, len(args.snr_db)))
+    prf_fine = np.logspace(np.log10(PRF_LIST[0]), np.log10(PRF_LIST[-1]), 400)
+
+    for idx, (snr_db, color) in enumerate(zip(args.snr_db, colors, strict=False)):
+        marker = MARKERS[idx % len(MARKERS)]
+        snr_label = "Noise-Free" if np.isinf(snr_db) else f"{snr_db:g} dB"
+
+        ax.plot(
+            prf_fine,
+            theory_sd_mps(prf_fine, args.sigma_v, WAVELENGTH, N_PULSES, snr_db),
+            color=color,
+            linewidth=1.5,
+            label=f"Theory {snr_label}",
+        )
+
+        print(
+            f"Running Monte Carlo ({N_MC} x {len(PRF_LIST)} PRFs, SNR {snr_label})..."
+        )
+        mc_sd = np.array(
+            [
+                run_monte_carlo(prf, args.sigma_v, WAVELENGTH, N_PULSES, N_MC, snr_db)
+                for prf in PRF_LIST
+            ]
+        )
+        ax.plot(
+            PRF_LIST,
+            mc_sd,
+            marker=marker,
+            linestyle="none",
+            color=color,
+            markersize=4,
+            label=f"Monte-Carlo {snr_label}",
+        )
+
+    # D&Z threshold (depends on sigma_v only).
+    prf_threshold = 2.0 * args.sigma_v / (WAVELENGTH * SIGMA_VN_THRESHOLD)
     ax.axvline(prf_threshold, color="gray", linestyle=":", linewidth=1.0,
                label=r"$\rho^2=e^{-1}$")
 
@@ -101,7 +151,7 @@ def main() -> None:
     ax.text(
         0.97,
         0.97,
-        f"$\lambda$ = {WAVELENGTH * 100:g} cm, $\sigma_v$ = {SIGMA_V:g} m/s\n"
+        f"$\lambda$ = {WAVELENGTH * 100:g} cm, $\sigma_v$ = {args.sigma_v:g} m/s\n"
         f"M = {N_PULSES} samples",
         transform=ax.transAxes,
         ha="right",
