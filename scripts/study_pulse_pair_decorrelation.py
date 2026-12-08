@@ -145,7 +145,7 @@ def main() -> None:
 
     ax.set_xlabel(r"$\sigma_{vn} = \sigma_v / (2\,v_a)$", fontsize=12)
     ax.set_ylabel(r"$\mathrm{SD}(\hat{v}) / (2\,v_a)$", fontsize=12)
-    ax.set_title("Pulse-pair velocity estimate vs. normalized spectrum width", fontsize=12)
+    ax.set_title("Standard deviations of the mean velocity estimate", fontsize=12)
     ax.grid(True, linestyle=":", alpha=0.6)
     ax.legend()
 
