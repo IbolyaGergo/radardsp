@@ -54,7 +54,7 @@ def theory_normalized_sd(
     Noise shrinks the measured lag-1 correlation to rho_m = rho * SNR/(1 + SNR),
     so the noise-free formula applies with rho replaced by rho_m.
     """
-    rho2 = np.exp(-4.0 * np.pi**2 * sigma_vn**2)
+    rho2 = np.exp(-4.0 * np.pi**2 * sigma_vn**2)  # rho2 == rho^2 or rho squared
     if snr_db is not None and np.isfinite(snr_db):
         snr = 10.0 ** (snr_db / 10.0)
         rho2 = rho2 * (snr / (1.0 + snr)) ** 2
