@@ -24,9 +24,11 @@ def compute_pulse_phase_difference(iq_data: np.ndarray) -> np.ndarray:
         iq_data (np.ndarray): Complex IQ data of shape (..., n_pulse)
 
     Returns:
-        np.ndarray: Phase differences of shape (..., n_pulse - 1) in radians.
+        np.ndarray: Phase advance phi(n+1) - phi(n), of shape (..., n_pulse - 1),
+            in radians. Positive for a positive Doppler frequency, matching the
+            exp(+j*2*pi*f*t) convention of generate_gaussian_doppler_signal.
     """
-    return np.angle(iq_data[..., :-1] * np.conj(iq_data[..., 1:]))
+    return np.angle(iq_data[..., 1:] * np.conj(iq_data[..., :-1]))
 
 
 # compute_pulse_pair_mean() {{{1
@@ -34,6 +36,10 @@ def compute_pulse_pair_mean(iq_data: np.ndarray, prf: float) -> float | np.ndarr
     """
     Estimate frequency mean from complex pulse returns using lag-1 autocorrelation pulse-pair
     method.
+
+    Uses the lag-1 autocorrelation R(1) = E[x(n+1) x*(n)], so a positive Doppler
+    frequency yields a positive estimate (same convention as
+    generate_gaussian_doppler_signal).
 
     Parameters:
         iq_data (np.ndarray): Complex IQ data of shape (..., n_pulse)
@@ -43,7 +49,7 @@ def compute_pulse_pair_mean(iq_data: np.ndarray, prf: float) -> float | np.ndarr
         estimated_mean: Estimated frequency mean
     """
     coeff = prf / (2.0 * np.pi)
-    r1 = np.mean(iq_data[..., :-1] * np.conj(iq_data[..., 1:]), axis=-1)
+    r1 = np.mean(iq_data[..., 1:] * np.conj(iq_data[..., :-1]), axis=-1)
     return coeff * np.angle(r1)
 
 
@@ -59,7 +65,7 @@ def compute_signal_quality_index(iq_data: np.ndarray) -> np.ndarray:
     Returns:
         np.ndarray: SQI of shape (...,) ranging from 0 to 1.
     """
-    num = np.abs(np.mean(iq_data[..., :-1] * np.conj(iq_data[..., 1:]), axis=-1))
+    num = np.abs(np.mean(iq_data[..., 1:] * np.conj(iq_data[..., :-1]), axis=-1))
     den = np.abs(np.mean(iq_data * np.conj(iq_data), axis=-1))
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where(den == 0, 0.0, num / den)
@@ -80,8 +86,8 @@ def compute_pulse_pair_variance(iq: np.ndarray, prf: float) -> float | np.ndarra
     """
 
     # Autocorrelation at lag 1 and lag 2
-    r1 = np.mean(iq[..., :-1] * np.conj(iq[..., 1:]), axis=-1)
-    r2 = np.mean(iq[..., :-2] * np.conj(iq[..., 2:]), axis=-1)
+    r1 = np.mean(iq[..., 1:] * np.conj(iq[..., :-1]), axis=-1)
+    r2 = np.mean(iq[..., 2:] * np.conj(iq[..., :-2]), axis=-1)
 
     coeff = prf**2 / (6.0 * np.pi**2)
 
@@ -117,8 +123,8 @@ def compute_pulse_pair_width(iq: np.ndarray, prf: float) -> float | np.ndarray:
 def compute_pulse_pair_snr(iq: np.ndarray) -> float | np.ndarray:
     # Autocorrelation at lag 0, 1 and 2
     r0 = np.mean(iq * np.conj(iq), axis=-1)
-    r1 = np.mean(iq[..., :-1] * np.conj(iq[..., 1:]), axis=-1)
-    r2 = np.mean(iq[..., :-2] * np.conj(iq[..., 2:]), axis=-1)
+    r1 = np.mean(iq[..., 1:] * np.conj(iq[..., :-1]), axis=-1)
+    r2 = np.mean(iq[..., 2:] * np.conj(iq[..., :-2]), axis=-1)
 
     nom = np.power(np.abs(r1), 4.0 / 3.0)
     denom = r0 * np.power(np.abs(r2), 1.0 / 3.0) - np.power(np.abs(r1), 4.0 / 3.0)

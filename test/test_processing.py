@@ -37,8 +37,8 @@ def test_compute_pulse_phase_difference_values():
 
     delta_phi = compute_pulse_phase_difference(iq_data)
 
-    # iq[:, :-1] * np.conj(iq[:, 1:]) -> angle(exp(j*p_t) * exp(-j*p_{t+1})) = p_t - p_{t+1} = -delta
-    expected = np.full((1, n_pulse - 1), -delta)
+    # iq[:, 1:] * np.conj(iq[:, :-1]) -> angle(exp(j*p_{t+1}) * exp(-j*p_t)) = p_{t+1} - p_t = +delta
+    expected = np.full((1, n_pulse - 1), delta)
     np.testing.assert_allclose(delta_phi, expected, atol=1e-7)
 
 
@@ -51,7 +51,7 @@ def test_compute_pulse_pair_mean():
     iq_data = np.exp(1j * pulses).reshape(1, -1)
 
     mean_freq = compute_pulse_pair_mean(iq_data, prf=1)
-    expected_mean_freq = -prf / (2 * np.pi) * delta
+    expected_mean_freq = prf / (2 * np.pi) * delta
 
     assert mean_freq.shape == (n_range,)
     np.testing.assert_allclose(mean_freq, expected_mean_freq, atol=1e-7)
@@ -249,3 +249,23 @@ def test_compute_filter_response_sample_rate():
     freqs, _ = compute_filter_response([1.0], [1.0], worN=8, sample_rate=100.0)
 
     np.testing.assert_allclose(freqs, np.linspace(0.0, 50.0, 8, endpoint=False))
+
+
+# test_pulse_pair_mean_sign_matches_generator() {{{1
+def test_pulse_pair_mean_sign_matches_generator():
+    """A positive Doppler frequency in the generator must give a positive estimate.
+
+    Pins the R(1) = E[x(n+1) x*(n)] convention across generator and estimator. A
+    conjugation flip anywhere in the chain makes this test negative. Tolerance is
+    ~7 sigma of the estimator SD for these parameters.
+    """
+    prf = 1000.0
+    true_mean = 100.0  # Hz, well inside the unambiguous interval
+    iq = generate_gaussian_doppler_signal(
+        n_pulses=256, prf=prf, mean=true_mean, width=10.0, seed=0
+    )
+
+    est_mean = compute_pulse_pair_mean(iq, prf=prf)
+
+    assert est_mean > 0.0
+    np.testing.assert_allclose(est_mean, true_mean, atol=3.0)
