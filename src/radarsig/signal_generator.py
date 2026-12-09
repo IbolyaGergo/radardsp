@@ -52,6 +52,24 @@ def _sim_length(
     return int(max(2 * lag + 1, n_pulses + lag))
 
 
+# gaussian_doppler_psd() {{{1
+def gaussian_doppler_psd(
+    freqs: np.ndarray, prf: float, width: float, mean: float = 0.0
+) -> np.ndarray:
+    """Folded Gaussian Doppler PSD (power) on a frequency grid.
+
+    The underlying continuous spectrum is a Gaussian of standard deviation
+    `width` (Hz) centered at `mean` (Hz), folded into the Nyquist band
+    [-prf/2, prf/2] to model spectral aliasing of the sampled process. Copies
+    centered beyond ~5 sigma from the band edge are negligible. Shared by the
+    time-series generator and frequency-domain references such as the
+    asymptotic pulse-pair mean.
+    """
+    n_folds = int(np.ceil(0.5 + 5.0 * width / prf))
+    shifts = np.arange(-n_folds, n_folds + 1) * prf
+    return np.exp(-((np.add.outer(freqs, shifts) - mean) ** 2) / (2 * width**2)).sum(axis=1)
+
+
 # _gaussian_doppler_samples() {{{1
 def _gaussian_doppler_samples(
     n_samples: int,
@@ -62,21 +80,17 @@ def _gaussian_doppler_samples(
 ) -> np.ndarray:
     """Complex Gaussian-spectrum time-series of `n_samples` samples.
 
-    The underlying continuous spectrum is a Gaussian of standard deviation `width` (Hz),
-    folded into the Nyquist band to model spectral aliasing. The series is generated in the
-    frequency domain and is therefore periodic with period `n_samples`; deciding how much of
-    it is kept is left to the caller (see generate_gaussian_doppler_signal).
+    The underlying continuous spectrum is a Gaussian of standard deviation `width` (Hz)
+    centered at `mean` (Hz), folded into the Nyquist band to model spectral aliasing. The
+    series is generated in the frequency domain and is therefore periodic with period
+    `n_samples`; deciding how much of it is kept is left to the caller (see
+    generate_gaussian_doppler_signal).
     """
     dt = 1.0 / prf
-    t = np.arange(n_samples) * dt
     freqs = fftfreq(n_samples, d=dt)
 
-    # Desired Gaussian PSD centered at 0 Hz, folded into the Nyquist band
-    # [-prf/2, prf/2] to model spectral aliasing of the sampled process.
-    # Copies centered beyond ~5 sigma from the band edge are negligible.
-    n_folds = int(np.ceil(0.5 + 5.0 * width / prf))
-    shifts = np.arange(-n_folds, n_folds + 1) * prf
-    psd = np.exp(-(np.add.outer(freqs, shifts) ** 2) / (2 * width**2)).sum(axis=1)
+    # Gaussian PSD centered at `mean`, folded into the Nyquist band.
+    psd = gaussian_doppler_psd(freqs, prf, width, mean)
     s0_power = np.sum(psd)
 
     if snr_db is not None:
@@ -95,10 +109,7 @@ def _gaussian_doppler_samples(
     shaped_freq = noise_freq * np.sqrt(psd_total)
 
     # IFFT to time domain
-    iq_base = ifft(shaped_freq) * np.sqrt(n_samples)
-
-    # Apply Doppler shift (moving target)
-    return iq_base * np.exp(1j * 2 * np.pi * mean * t)
+    return ifft(shaped_freq) * np.sqrt(n_samples)
 
 
 # generate_gaussian_doppler_signal() {{{1
