@@ -127,9 +127,7 @@ def main() -> None:
             label=f"Theory {snr_label}",
         )
 
-        print(
-            f"Running Monte Carlo ({args.n_mc} x {len(SIGMA_VN)} widths, SNR {snr_label})..."
-        )
+        print(f"Running Monte Carlo ({args.n_mc} x {len(SIGMA_VN)} widths, SNR {snr_label})...")
         mc_sd = np.array(
             [run_monte_carlo(svn, args.n_pulses, args.n_mc, snr_db) for svn in SIGMA_VN]
         )
@@ -145,11 +143,17 @@ def main() -> None:
 
     # Reference lines.
     ax.axhline(
-        UNIFORM_CAP, color="gray", linestyle=":", linewidth=1.0,
+        UNIFORM_CAP,
+        color="gray",
+        linestyle=":",
+        linewidth=1.0,
         label=r"uniform cap $1/\sqrt{12}$",
     )
     ax.axvline(
-        THRESHOLD_SIGMA_VN, color="tab:red", linestyle="--", linewidth=1.0,
+        THRESHOLD_SIGMA_VN,
+        color="tab:red",
+        linestyle="--",
+        linewidth=1.0,
         label=r"$\rho^2=e^{-1}$  ($\sigma_{vn}=1/2\pi$)",
     )
 
