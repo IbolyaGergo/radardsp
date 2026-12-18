@@ -96,3 +96,4 @@ def test_filter_names_by_kind():
         "iir_rvp8_widest_40db",
     }
     assert filter_names_by_kind("bandpass") == ("bp_2845_8mhz",)
+    assert filter_names_by_kind("reference") == ("allpass",)

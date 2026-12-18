@@ -77,7 +77,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--filter",
-        choices=filter_names_by_kind("clutter-highpass"),
+        choices=filter_names_by_kind("clutter-highpass") + filter_names_by_kind("reference"),
         default="fir_single",
         help="clutter filter to apply (registry name)",
     )
@@ -95,10 +95,13 @@ def main() -> None:
 
     filt = get_filter(args.filter)
     b, a = filt.b, filt.a
-    settle, _, _ = step_response_settling(b, a, suppression_db=35.0)
-    if settle is None:
-        raise SystemExit(f"{args.filter} never reaches 35 dB DC suppression")
-    warm_up = settle
+    if len(a) == 1:  # FIR: transient is exactly the filter length minus one
+        warm_up = len(b) - 1
+    else:  # IIR: drop the settling transient
+        settle, _, _ = step_response_settling(b, a, suppression_db=35.0)
+        if settle is None:
+            raise SystemExit(f"{args.filter} never reaches 35 dB DC suppression")
+        warm_up = settle
 
     v_a = hz_to_velocity(args.prf / 2.0, WAVELENGTH)
     width_hz = velocity_to_hz(args.sigma_v, WAVELENGTH)

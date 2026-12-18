@@ -117,6 +117,13 @@ FILTER_REGISTRY: dict[str, Filter | _LazyFilter] = {
         description="bandpass, 2.845 MHz, 8 MHz",
         kind="bandpass",
     ),
+    "allpass": Filter(
+        b=[1.0],
+        a=[1.0],
+        source="reference",
+        description="identity (no filtering), baseline reference",
+        kind="reference",
+    ),
 }
 
 
