@@ -53,6 +53,29 @@ def compute_pulse_pair_mean(iq_data: np.ndarray, prf: float) -> float | np.ndarr
     return coeff * np.angle(r1)
 
 
+# spectrum_mean_frequency() {{{1
+def spectrum_mean_frequency(psd: np.ndarray, freqs: np.ndarray, prf: float) -> float:
+    """Mean frequency (Hz) of a Doppler power spectrum `psd` on `freqs` (Hz).
+
+    Computed from the spectrum, not from samples: by the Wiener--Khinchin
+    theorem the ensemble lag-1 autocorrelation is
+    R(1) = integral of psd * exp(j*2*pi*f*T) df, and the pulse-pair mean
+    frequency is arg(R(1)) / (2*pi*T). This is the exact value the estimator
+    converges to as M -> infinity (the circular mean of the spectrum).
+
+    The integral is evaluated with the trapezoidal rule -- a numerical
+    approximation, but spectrally accurate (exponentially small error) for a
+    smooth, periodic integrand, so ~1e-12 at the grid sizes we use.
+
+    For a narrow, symmetric spectrum this equals the arithmetic centroid; for
+    a wide or folded spectrum it deviates (e.g. +/-PRF/2 for a symmetric
+    bimodal spectrum), matching the estimator rather than the centroid.
+    """
+    dt = 1.0 / prf  # sample period T, NOT the grid spacing
+    r1 = np.trapezoid(psd * np.exp(1j * 2.0 * np.pi * freqs * dt), freqs)
+    return float(np.angle(r1) / (2.0 * np.pi * dt))
+
+
 # compute_signal_quality_index() {{{1
 def compute_signal_quality_index(iq_data: np.ndarray) -> np.ndarray:
     """

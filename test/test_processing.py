@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 from scipy.signal import get_window
 
+from radarsig.filters import filter_power_response
 from radarsig.processing import (
     compute_filter_response,
     compute_pulse_pair_mean,
@@ -12,8 +13,9 @@ from radarsig.processing import (
     compute_pulse_phase_difference,
     compute_signal_quality_index,
     compute_spectrum,
+    spectrum_mean_frequency,
 )
-from radarsig.signal_generator import generate_gaussian_doppler_signal
+from radarsig.signal_generator import gaussian_doppler_psd, generate_gaussian_doppler_signal
 
 
 # test_compute_pulse_phase_difference_shape() {{{1
@@ -265,3 +267,35 @@ def test_pulse_pair_mean_sign_matches_generator():
 
     assert est_mean > 0.0
     np.testing.assert_allclose(est_mean, true_mean, atol=4.0)
+
+
+# test_spectrum_mean_frequency_narrow_at_mean() {{{1
+def test_spectrum_mean_frequency_narrow_at_mean():
+    prf = 1000.0
+    mean_hz = 100.0
+    dt = 1.0 / prf
+    freqs = np.fft.fftshift(np.fft.fftfreq(16384, d=dt))
+    psd = gaussian_doppler_psd(freqs, prf, width=1.0, mean=mean_hz)
+    assert spectrum_mean_frequency(psd, freqs, prf) == pytest.approx(mean_hz, abs=0.1)
+
+
+# test_spectrum_mean_frequency_zero_mean() {{{1
+def test_spectrum_mean_frequency_zero_mean():
+    prf = 1000.0
+    dt = 1.0 / prf
+    freqs = np.fft.fftshift(np.fft.fftfreq(16384, d=dt))
+    psd = gaussian_doppler_psd(freqs, prf, width=1.0)
+    assert spectrum_mean_frequency(psd, freqs, prf) == pytest.approx(0.0, abs=0.1)
+
+
+# test_spectrum_mean_frequency_bimodal() {{{1
+def test_spectrum_mean_frequency_bimodal():
+    # A symmetric bimodal spectrum (double canceller on a wide Gaussian) has a
+    # negative real R(1), so the circular mean is +/-PRF/2, not the centroid 0.
+    prf = 2000.0
+    dt = 1.0 / prf
+    freqs = np.fft.fftshift(np.fft.fftfreq(16384, d=dt))
+    psd = gaussian_doppler_psd(freqs, prf, width=400.0)
+    psd = psd * filter_power_response([1.0, -2.0, 1.0], [1.0], freqs, prf)
+    assert abs(spectrum_mean_frequency(psd, freqs, prf)) == pytest.approx(prf / 2.0, abs=0.5)
+

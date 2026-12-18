@@ -5,6 +5,8 @@ import numpy as np
 import tomllib
 from scipy.signal import freqz, lfilter, tf2zpk
 
+from radarsig.signal_generator import gaussian_doppler_psd
+
 
 # filters/*.toml live at the repository root; resolve them relative to this
 # module so lookups work regardless of the current working directory.
@@ -23,6 +25,7 @@ class Filter:
     a: np.ndarray
     source: str = ""
     description: str = ""
+    kind: str = ""
 
     def __post_init__(self) -> None:
         # frozen=True makes ANY attribute assignment raise FrozenInstanceError
@@ -54,18 +57,27 @@ class _LazyFilter:
     are interchangeable entries in `FILTER_REGISTRY`.
     """
 
-    def __init__(self, path: str | Path, source: str = "", description: str = "") -> None:
+    def __init__(
+        self, path: str | Path, source: str = "", description: str = "", kind: str = ""
+    ) -> None:
         self._path = path
         self._source = source
         self._description = description
+        self._kind = kind
         self._filter: Filter | None = None
+
+    @property
+    def kind(self) -> str:
+        return self._kind
 
     def load(self) -> Filter:
         """Parse the file once and cache the resulting Filter."""
         filt = self._filter
         if filt is None:
             b, a = _load_toml(self._path)
-            filt = Filter(b=b, a=a, source=self._source, description=self._description)
+            filt = Filter(
+                b=b, a=a, source=self._source, description=self._description, kind=self._kind
+            )
             self._filter = filt
         return filt
 
@@ -76,29 +88,34 @@ FILTER_REGISTRY: dict[str, Filter | _LazyFilter] = {
         a=[1.0],
         source="fir-canceller",
         description="single delay-line canceller, 20 dB/decade",
+        kind="clutter-highpass",
     ),
     "fir_double": Filter(
         b=[1.0, -2.0, 1.0],
         a=[1.0],
         source="fir-canceller",
         description="double canceller, 40 dB/decade",
+        kind="clutter-highpass",
     ),
     "fir_asr11_lowprf_40db": Filter(
         b=[0.50178, -0.80291, 0.06899, 0.30685, -0.06807],
         a=[1.0],
         source="asr-11",
         description="5-tap FIR, ASR-11 low-PRF, 40 dB rejection (Radar Handbook p. 2.51)",
+        kind="clutter-highpass",
     ),
     "iir_rvp8_widest_40db": Filter(
         b=[0.37359302, -1.42239330, 2.09937656, -1.42239330, 0.37359302],
         a=[1.0, -1.97031054, 1.79477930, -0.78656442, 0.13969494],
         source="rvp-8",
         description="4th-order Chebyshev, RVP-8 widest, 40 dB stopband at ~0.07 cyc/sample",
+        kind="clutter-highpass",
     ),
     "bp_2845_8mhz": _LazyFilter(
         _FILTERS_DIR / "bp_2845_8MHz.toml",
         source="designed",
         description="bandpass, 2.845 MHz, 8 MHz",
+        kind="bandpass",
     ),
 }
 
@@ -111,6 +128,61 @@ def get_filter(name: str) -> Filter:
         known = ", ".join(sorted(FILTER_REGISTRY))
         raise KeyError(f"unknown filter {name!r}; known filters: {known}") from None
     return entry.load() if isinstance(entry, _LazyFilter) else entry
+
+
+def filter_names_by_kind(kind: str) -> tuple[str, ...]:
+    """Names of registered filters whose `kind` is `kind`."""
+    return tuple(name for name, entry in FILTER_REGISTRY.items() if entry.kind == kind)
+
+
+# filter_power_response() {{{1
+def filter_power_response(b: np.ndarray, a: np.ndarray, freqs: np.ndarray, fs: float) -> np.ndarray:
+    """|H(f)|^2 of a filter (b, a) on an arbitrary frequency grid `freqs` (Hz)."""
+    _, h = freqz(b, a, worN=freqs, fs=fs)
+    return np.abs(h) ** 2
+
+
+# notch_edge_3db() {{{1
+def notch_edge_3db(b: np.ndarray, a: np.ndarray, prf: float, n_fft: int = 16384) -> float:
+    """-3 dB notch edge frequency (Hz), relative to the passband maximum.
+
+    Standard filter-design convention: the edge is where the response first
+    rises to 3 dB below the passband (maximum) gain. Referencing the passband
+    (not unity) makes the width a property of the filter shape, invariant to
+    an arbitrary gain scaling. Returns Hz; callers convert to velocity with
+    hz_to_velocity.
+    """
+    dt = 1.0 / prf
+    freqs = np.fft.fftshift(np.fft.fftfreq(n_fft, d=dt))
+    power = filter_power_response(b, a, freqs, prf)
+    peak = power.max()
+    positive = freqs >= 0.0
+    f_edge = freqs[positive][np.argmax(power[positive] >= peak / 2.0)]
+    return float(f_edge)
+
+
+# clutter_attenuation_db() {{{1
+def clutter_attenuation_db(
+    b: np.ndarray, a: np.ndarray, prf: float, width_hz: float, n_fft: int = 16384
+) -> float:
+    """Clutter attenuation in dB for Gaussian clutter of width `width_hz` (Hz).
+
+    Computes 10*log10(int S / int |H|^2 S) over the folded clutter spectrum,
+    with S built exactly like the generator via gaussian_doppler_psd. Callers
+    convert a clutter width in m/s with velocity_to_hz.
+    """
+    dt = 1.0 / prf
+    freqs = np.fft.fftshift(np.fft.fftfreq(n_fft, d=dt))
+    psd = gaussian_doppler_psd(freqs, prf, width_hz, mean=0.0)
+    power = filter_power_response(b, a, freqs, prf)
+    residue = np.trapezoid(power * psd, freqs) / np.trapezoid(psd, freqs)
+    return float(-10.0 * np.log10(residue))
+
+
+# apply_filter() {{{1
+def apply_filter(iq: np.ndarray, b: np.ndarray, a: np.ndarray, warm_up: int = 0) -> np.ndarray:
+    """Filter `iq` with (b, a) and drop `warm_up` startup-transient samples."""
+    return lfilter(b, a, iq)[warm_up:]
 
 
 def compute_noise_power_gain_db(b: np.ndarray, a: np.ndarray, n_points: int = 512) -> float:
