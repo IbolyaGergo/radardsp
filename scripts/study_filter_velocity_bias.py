@@ -2,8 +2,8 @@
 """Filter-induced velocity distortion of a weather-only signal.
 
 Minimal clutter-filter experiment. A Gaussian weather spectrum is generated at
-each true velocity on a swept grid, passed through an FIR high-pass filter, and
-the pulse-pair velocity is estimated. The bias (mean estimate minus true
+each true velocity on a swept grid, passed through a high-pass clutter filter,
+and the pulse-pair velocity is estimated. The bias (mean estimate minus true
 velocity) and standard deviation are plotted against true velocity. No clutter
 and no noise, so every effect visible here is caused by the filter shaping the
 weather spectrum near DC.
@@ -24,10 +24,18 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy.signal import freqz, lfilter
 
-from radarsig.processing import compute_pulse_pair_mean
+from radarsig.filters import (
+    apply_filter,
+    filter_names_by_kind,
+    filter_power_response,
+    get_filter,
+    notch_edge_3db,
+    step_response_settling,
+)
+from radarsig.processing import compute_pulse_pair_mean, spectrum_mean_frequency
 from radarsig.signal_generator import gaussian_doppler_psd, generate_gaussian_doppler_signal
+from radarsig.units import hz_to_velocity, velocity_to_hz
 
 # ==========================================
 # CONFIGURATION
@@ -39,72 +47,27 @@ N_MC = 500  # Monte-Carlo realizations per velocity
 N_VEL = 41  # velocities swept over [-v_a, +v_a]
 N_FFT = 16384  # frequency grid for the analytic reference
 
-FILTERS = {
-    "single": [1.0, -1.0],  # single delay-line canceller, 20 dB/decade
-    "double": [1.0, -2.0, 1.0],  # double canceller, 40 dB/decade
-}
-
-
-# velocity_to_hz() {{{1
-def velocity_to_hz(velocity: float) -> float:
-    """Doppler frequency in Hz for a radial velocity (m/s)."""
-    return 2.0 * velocity / WAVELENGTH
-
-
-# hz_to_velocity() {{{1
-def hz_to_velocity(freq_hz: float) -> float:
-    """Radial velocity (m/s) for a Doppler frequency in Hz."""
-    return freq_hz * WAVELENGTH / 2.0
-
-
-# apply_fir() {{{1
-def apply_fir(iq: np.ndarray, b: list[float]) -> np.ndarray:
-    """Filter `iq` with FIR coefficients `b` and drop the startup transient."""
-    y = lfilter(b, [1.0], iq)
-    return y[len(b) - 1 :]
-
 
 # estimate_velocity() {{{1
 def estimate_velocity(iq: np.ndarray, prf: float) -> float:
     """Pulse-pair mean velocity in m/s."""
-    return hz_to_velocity(float(compute_pulse_pair_mean(iq, prf)))
-
-
-# filter_power_response() {{{1
-def filter_power_response(b: list[float], freqs: np.ndarray, prf: float) -> np.ndarray:
-    """|H(f)|^2 of an FIR filter on a frequency grid (Hz)."""
-    _, h = freqz(b, [1.0], worN=freqs, fs=prf)
-    return np.abs(h) ** 2
+    return hz_to_velocity(float(compute_pulse_pair_mean(iq, prf)), WAVELENGTH)
 
 
 # analytic_velocity() {{{1
-def analytic_velocity(prf: float, mean_hz: float, width_hz: float, b: list[float]) -> float:
-    """Asymptotic pulse-pair mean velocity (m/s) of a folded, filtered Gaussian spectrum.
+def analytic_velocity(
+    prf: float, mean_hz: float, width_hz: float, b: np.ndarray, a: np.ndarray
+) -> float:
+    """M -> inf pulse-pair mean velocity (m/s) of a folded, filtered Gaussian spectrum.
 
-    Matches the generator's folding via gaussian_doppler_psd, then applies the
-    filter in the steady state, i.e. the M -> inf limit of the Monte-Carlo
-    estimate.
+    Thin composition of the library: fold the Gaussian spectrum, apply the
+    filter power response, and take the spectrum mean.
     """
     dt = 1.0 / prf
-    freqs = np.fft.fftshift(np.fft.fftfreq(N_FFT, d=dt))  # sorted [-prf/2, prf/2)
-
-    psd = gaussian_doppler_psd(freqs, prf, width_hz, mean_hz)
-    h2 = filter_power_response(b, freqs, prf)
-
-    r1 = np.trapezoid(h2 * psd * np.exp(1j * 2.0 * np.pi * freqs * dt), freqs)
-    return hz_to_velocity(float(np.angle(r1) / (2.0 * np.pi * dt)))
-
-
-# notch_edge_3db() {{{1
-def notch_edge_3db(prf: float, b: list[float]) -> float:
-    """Velocity (m/s) where the filter attenuates by -3 dB relative to input."""
-    dt = 1.0 / prf
     freqs = np.fft.fftshift(np.fft.fftfreq(N_FFT, d=dt))
-    h2 = filter_power_response(b, freqs, prf)
-
-    positive = freqs >= 0.0
-    f_edge = freqs[positive][np.argmin(np.abs(h2[positive] - 0.5))]
-    return hz_to_velocity(float(f_edge))
+    psd = gaussian_doppler_psd(freqs, prf, width_hz, mean_hz)
+    psd = psd * filter_power_response(b, a, freqs, prf)
+    return hz_to_velocity(spectrum_mean_frequency(psd, freqs, prf), WAVELENGTH)
 
 
 # main() {{{1
@@ -114,9 +77,9 @@ def main() -> None:
     )
     parser.add_argument(
         "--filter",
-        choices=list(FILTERS.keys()),
-        default="single",
-        help="FIR clutter filter to apply",
+        choices=filter_names_by_kind("clutter-highpass"),
+        default="fir_single",
+        help="clutter filter to apply (registry name)",
     )
     parser.add_argument("--prf", type=float, default=2000.0, help="PRF in Hz")
     parser.add_argument(
@@ -130,15 +93,21 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    b = FILTERS[args.filter]
-    v_a = WAVELENGTH * args.prf / 4.0
-    width_hz = velocity_to_hz(args.sigma_v)
+    filt = get_filter(args.filter)
+    b, a = filt.b, filt.a
+    settle, _, _ = step_response_settling(b, a, suppression_db=35.0)
+    if settle is None:
+        raise SystemExit(f"{args.filter} never reaches 35 dB DC suppression")
+    warm_up = settle
+
+    v_a = hz_to_velocity(args.prf / 2.0, WAVELENGTH)
+    width_hz = velocity_to_hz(args.sigma_v, WAVELENGTH)
     v_list = np.linspace(-v_a, v_a, args.n_vel)
-    notch_edge = notch_edge_3db(args.prf, b)
+    notch_edge = hz_to_velocity(notch_edge_3db(b, a, args.prf), WAVELENGTH)
 
     # Analytic (M -> inf) reference.
     analytic = np.array(
-        [analytic_velocity(args.prf, velocity_to_hz(v), width_hz, b) for v in v_list]
+        [analytic_velocity(args.prf, velocity_to_hz(v, WAVELENGTH), width_hz, b, a) for v in v_list]
     )
 
     # Monte-Carlo bias and SD.
@@ -150,11 +119,11 @@ def main() -> None:
             iq = generate_gaussian_doppler_signal(
                 n_pulses=args.n_pulses,
                 prf=args.prf,
-                mean=velocity_to_hz(v_true),
+                mean=velocity_to_hz(v_true, WAVELENGTH),
                 width=width_hz,
                 seed=i,
             )
-            estimates[i] = estimate_velocity(apply_fir(iq, b), args.prf)
+            estimates[i] = estimate_velocity(apply_filter(iq, b, a, warm_up=warm_up), args.prf)
         bias[idx] = np.mean(estimates) - v_true
         sd[idx] = np.std(estimates, ddof=1)
 
@@ -200,7 +169,7 @@ def main() -> None:
     ax_sd.grid(True, linestyle=":", alpha=0.6)
 
     fig.suptitle(
-        f"filter {b}, PRF = {args.prf:g} Hz, "
+        f"filter {args.filter}, PRF = {args.prf:g} Hz, "
         f"sigma_v = {args.sigma_v:g} m/s, M = {args.n_pulses}",
         fontsize=11,
     )
