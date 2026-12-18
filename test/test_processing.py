@@ -14,6 +14,7 @@ from radarsig.processing import (
     compute_signal_quality_index,
     compute_spectrum,
     spectrum_mean_frequency,
+    spectrum_mean_frequency_sd,
 )
 from radarsig.signal_generator import gaussian_doppler_psd, generate_gaussian_doppler_signal
 
@@ -298,4 +299,38 @@ def test_spectrum_mean_frequency_bimodal():
     psd = gaussian_doppler_psd(freqs, prf, width=400.0)
     psd = psd * filter_power_response([1.0, -2.0, 1.0], [1.0], freqs, prf)
     assert abs(spectrum_mean_frequency(psd, freqs, prf)) == pytest.approx(prf / 2.0, abs=0.5)
+
+
+# test_spectrum_mean_frequency_sd_narrow() {{{1
+def test_spectrum_mean_frequency_sd_narrow():
+    # For a narrow Gaussian, rho = exp(-2 pi^2 (sigma_f/prf)^2) exactly, so the
+    # SD must match the Doviak--Zrnic formula evaluated with that analytic rho.
+    prf = 1000.0
+    width_hz = 10.0
+    n_pulses = 64
+    dt = 1.0 / prf
+    freqs = np.fft.fftshift(np.fft.fftfreq(16384, d=dt))
+    psd = gaussian_doppler_psd(freqs, prf, width=width_hz)
+
+    rho = np.exp(-2.0 * np.pi**2 * (width_hz / prf) ** 2)
+    expected = (prf / (2.0 * np.pi)) * np.sqrt((1.0 / rho**2 - 1.0) / (2.0 * n_pulses))
+
+    assert spectrum_mean_frequency_sd(psd, freqs, prf, n_pulses) == pytest.approx(
+        expected, rel=1e-6
+    )
+
+
+# test_spectrum_mean_frequency_sd_uniform_cap() {{{1
+def test_spectrum_mean_frequency_sd_uniform_cap():
+    # A uniform spectrum has R(1) = 0 (rho = 0), so the SD is capped at the
+    # uniform-phase limit PRF/(2 sqrt(3)).
+    prf = 1000.0
+    n_pulses = 64
+    dt = 1.0 / prf
+    freqs = np.fft.fftshift(np.fft.fftfreq(16384, d=dt))
+    psd = np.ones_like(freqs)
+
+    assert spectrum_mean_frequency_sd(psd, freqs, prf, n_pulses) == pytest.approx(
+        prf / (2.0 * np.sqrt(3.0)), rel=1e-6
+    )
 

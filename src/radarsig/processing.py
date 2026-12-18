@@ -76,6 +76,24 @@ def spectrum_mean_frequency(psd: np.ndarray, freqs: np.ndarray, prf: float) -> f
     return float(np.angle(r1) / (2.0 * np.pi * dt))
 
 
+# spectrum_mean_frequency_sd() {{{1
+def spectrum_mean_frequency_sd(
+    psd: np.ndarray, freqs: np.ndarray, prf: float, n_pulses: int
+) -> float:
+    """Theoretical SD (Hz) of the lag-1 pulse-pair mean frequency for a spectrum.
+
+    Doviak--Zrnic pulse-pair variance for a complex Gaussian process, using
+    rho = |R(1)|/R(0) computed from the spectrum. Capped at the uniform-phase
+    limit PRF/(2 sqrt(3)) where rho -> 0 and the phase carries no information.
+    """
+    dt = 1.0 / prf
+    r0 = np.trapezoid(psd, freqs)
+    r1 = np.trapezoid(psd * np.exp(1j * 2.0 * np.pi * freqs * dt), freqs)
+    rho = abs(r1) / r0
+    sd = (prf / (2.0 * np.pi)) * np.sqrt((1.0 / rho**2 - 1.0) / (2.0 * n_pulses))
+    return float(min(sd, prf / (2.0 * np.sqrt(3.0))))
+
+
 # compute_signal_quality_index() {{{1
 def compute_signal_quality_index(iq_data: np.ndarray) -> np.ndarray:
     """

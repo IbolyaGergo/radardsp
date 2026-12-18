@@ -33,7 +33,11 @@ from radarsig.filters import (
     notch_edge_3db,
     step_response_settling,
 )
-from radarsig.processing import compute_pulse_pair_mean, spectrum_mean_frequency
+from radarsig.processing import (
+    compute_pulse_pair_mean,
+    spectrum_mean_frequency,
+    spectrum_mean_frequency_sd,
+)
 from radarsig.signal_generator import gaussian_doppler_psd, generate_gaussian_doppler_signal
 from radarsig.units import hz_to_velocity, velocity_to_hz
 
@@ -54,20 +58,15 @@ def estimate_velocity(iq: np.ndarray, prf: float) -> float:
     return hz_to_velocity(float(compute_pulse_pair_mean(iq, prf)), WAVELENGTH)
 
 
-# analytic_velocity() {{{1
-def analytic_velocity(
+# filtered_psd() {{{1
+def filtered_psd(
     prf: float, mean_hz: float, width_hz: float, b: np.ndarray, a: np.ndarray
-) -> float:
-    """M -> inf pulse-pair mean velocity (m/s) of a folded, filtered Gaussian spectrum.
-
-    Thin composition of the library: fold the Gaussian spectrum, apply the
-    filter power response, and take the spectrum mean.
-    """
+) -> tuple[np.ndarray, np.ndarray]:
+    """Folded Gaussian spectrum shaped by the filter's power response."""
     dt = 1.0 / prf
     freqs = np.fft.fftshift(np.fft.fftfreq(N_FFT, d=dt))
     psd = gaussian_doppler_psd(freqs, prf, width_hz, mean_hz)
-    psd = psd * filter_power_response(b, a, freqs, prf)
-    return hz_to_velocity(spectrum_mean_frequency(psd, freqs, prf), WAVELENGTH)
+    return freqs, psd * filter_power_response(b, a, freqs, prf)
 
 
 # main() {{{1
@@ -108,10 +107,16 @@ def main() -> None:
     v_list = np.linspace(-v_a, v_a, args.n_vel)
     notch_edge = hz_to_velocity(notch_edge_3db(b, a, args.prf), WAVELENGTH)
 
-    # Analytic (M -> inf) reference.
-    analytic = np.array(
-        [analytic_velocity(args.prf, velocity_to_hz(v, WAVELENGTH), width_hz, b, a) for v in v_list]
-    )
+    # Analytic references: the M -> inf mean and the Doviak--Zrnic SD at M_eff.
+    m_eff = args.n_pulses - warm_up
+    analytic = np.empty_like(v_list)
+    analytic_sd = np.empty_like(v_list)
+    for idx, v in enumerate(v_list):
+        freqs, psd = filtered_psd(args.prf, velocity_to_hz(v, WAVELENGTH), width_hz, b, a)
+        analytic[idx] = hz_to_velocity(spectrum_mean_frequency(psd, freqs, args.prf), WAVELENGTH)
+        analytic_sd[idx] = hz_to_velocity(
+            spectrum_mean_frequency_sd(psd, freqs, args.prf, m_eff), WAVELENGTH
+        )
 
     # Monte-Carlo bias and SD.
     bias = np.empty_like(v_list)
@@ -147,7 +152,7 @@ def main() -> None:
         analytic - v_list,
         color="tab:blue",
         linewidth=1.5,
-        label=r"analytic ($M\to\infty$)",
+        label="analytic",
     )
     ax_bias.plot(
         v_list,
@@ -164,9 +169,25 @@ def main() -> None:
     ax_bias.set_title("Filter-induced velocity distortion (weather-only)", fontsize=12)
 
     # SD panel.
-    ax_sd.plot(v_list, sd, marker="o", linestyle="none", markersize=4, color="tab:red")
+    ax_sd.plot(
+        v_list,
+        analytic_sd,
+        color="tab:blue",
+        linewidth=1.5,
+        label="analytic",
+    )
+    ax_sd.plot(
+        v_list,
+        sd,
+        marker="o",
+        linestyle="none",
+        markersize=4,
+        color="tab:red",
+        label="Monte-Carlo",
+    )
     ax_sd.axvline(-notch_edge, color="tab:red", linestyle="--", linewidth=1.0, alpha=0.4)
     ax_sd.axvline(notch_edge, color="tab:red", linestyle="--", linewidth=1.0, alpha=0.4)
+    ax_sd.legend(loc="upper left")
     ax_sd.set_ylabel("SD of velocity estimate [m/s]")
     ax_sd.set_xlabel("true radial velocity [m/s]")
     ax_sd.grid(True, linestyle=":", alpha=0.6)
